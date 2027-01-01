@@ -10,7 +10,6 @@ const importZip = document.getElementById("importZip");
 const uploadForm = document.getElementById("uploadForm");
 const elAudioFile = document.getElementById("audioFile");
 
-const elSearchMode = document.getElementById("searchMode");
 const searchModeHelp = document.getElementById("searchModeHelp");
 const elSearchInput = document.getElementById("searchInput");
 const btnSearch = document.getElementById("btnSearch");
@@ -163,14 +162,10 @@ let activeEditorRow = null;
 let activeClipBounds = null;
 
 const WAVE_CONTEXT_STORAGE_KEY = "sourceExtractor.waveContextSeconds";
-const SEARCH_MODE_HELP = {
-  basic: "표기 그대로 검색 · 띄어쓰기/기호는 무시하지만 발음 변화나 다른 문자 표기는 변환하지 않습니다.",
-  ko_sound: "형태소 분석 기반 발음 검색 · 연음·동화·된소리·구개음화·ㅎ 변화·ㄴ 첨가·겹받침·7종성을 적용합니다. ㅔ/ㅐ는 함께 검색합니다. 사투리와 실제 발음 변형은 다를 수 있습니다.",
-  jp_sound: "한글·Lexilogos식 로마자 부분 검색 · 어/오(o, eo), 으/우(u, eu), 애/에(ae, e) · 예: 호시노 → hosino",
-  continuous: "음소열 일치 검색 · u do / 우도 / ㅜ도 지원. 비슷한 자음으로 확장하지 않습니다. ㅔ/ㅐ는 함께 검색합니다. 받침 연결은 ㄴ아 / ㄴ 아 / n a처럼 입력하세요. 원문에 ㄴ 받침 뒤 아가 이어진 구간만 찾으며, 단순 나는 제외합니다.",
-};
 function updateSearchModeHelp() {
-  searchModeHelp.textContent = document.getElementById("codaOnly").checked ? "받침 전용 검색 · 선택된 모드와 관계없이 표기의 종성만 검사합니다. ㄴ → 안/눈, 나/니 제외. 자모 하나를 입력하세요." : (SEARCH_MODE_HELP[elSearchMode.value] || SEARCH_MODE_HELP.basic);
+  searchModeHelp.textContent = document.getElementById("codaOnly").checked
+    ? "받침 전용 · ㄴ → 안/눈, 나/니 제외. 자모 하나를 입력하세요."
+    : "한글·로마자·자모로 연속음 검색 · 나니 / nani / 나ㄴ / ㅏ니 · 받침 뒤 아는 ㄴ아";
 }
 updateSearchModeHelp();
 const savedWaveContextRaw = localStorage.getItem(WAVE_CONTEXT_STORAGE_KEY);
@@ -244,7 +239,7 @@ function updateBulkDeleteButton() {
 function buildSearchUrl(path, extra = {}) {
   const url = new URL(path, window.location.origin);
   url.searchParams.set("q", elSearchInput.value || "");
-  url.searchParams.set("mode", elSearchMode.value || "basic");
+  url.searchParams.set("mode", "continuous");
   url.searchParams.set("coda_only", document.getElementById("codaOnly").checked ? "true" : "false");
   const excluded = Array.from(document.querySelectorAll('input[name="excludeLanguage"]:checked'), el => el.value);
   if (excluded.length) url.searchParams.set("exclude_languages", excluded.join(","));
@@ -467,8 +462,9 @@ function renderResults(items, append = false) {
     const t = document.createElement("div");
     t.className = "t notranslate";
     t.setAttribute("translate", "no");
-    t.textContent = c.transcript || "(텍스트 없음)";
+    t.textContent = c.display_name || c.transcript || "(텍스트 없음)";
 
+    t.title = c.transcript || "";
     const m = document.createElement("div");
     m.className = "m notranslate";
     m.setAttribute("translate", "no");
@@ -534,7 +530,7 @@ function renderResults(items, append = false) {
 
     row.addEventListener("click", async () => {
       const url = `/api/clip_audio/${c.id}`;
-      playerTitle.textContent = c.transcript || "재생";
+      playerTitle.textContent = c.display_name || c.transcript || "재생";
       audioPlayer.src = url;
       audioPlayer.play().catch(() => {});
       downloadLink.href = url;
@@ -811,15 +807,15 @@ async function openClipInEditor(clip, row) {
   row.classList.add("active");
   row.appendChild(clipEditor);
   clipEditor.style.display = "block";
-  editorClipTitle.textContent = clip.transcript || "(텍스트 없음)";
+  editorClipTitle.textContent = clip.display_name || clip.transcript || "(텍스트 없음)";
   activeClipBounds = {
     audioId: clip.audio_id,
     start: Number(clip.start_s),
     end: Number(clip.end_s),
-    transcript: clip.transcript || ""
+    transcript: clip.display_name || clip.transcript || ""
   };
   // Invalidate the old editor synchronously, before any list/network wait.
-  const waveform = loadWaveform(clip.audio_id, clip.start_s, clip.end_s, clip.transcript || "");
+  const waveform = loadWaveform(clip.audio_id, clip.start_s, clip.end_s, clip.display_name || clip.transcript || "");
   const token = editorLoadToken;
   await Promise.all([waveform, refreshAudios(clip.audio_id, token)]);
 }
@@ -1444,13 +1440,6 @@ btnReset.addEventListener("click", async () => {
   try { await doSearch(false); } catch (e) { alert(e.message); }
 });
 
-elSearchMode.addEventListener("change", async () => {
-  updateSearchModeHelp();
-  selectedClipIds.clear();
-  updateBulkDeleteButton();
-  try { await doSearch(false); } catch (e) {}
-});
-
 elProfileSelect.addEventListener("change", async () => {
   profileLoading.hidden = false;
   elProfileSelect.disabled = true;
@@ -1586,7 +1575,8 @@ function escapeHtml(s) {
 
 document.getElementById('codaOnly').addEventListener('change', () => {
   updateAdvancedSearchSummary();
-  elSearchMode.disabled = document.getElementById('codaOnly').checked;
+  selectedClipIds.clear();
+  updateBulkDeleteButton();
   updateSearchModeHelp();
   doSearch(false).catch(e => alert(e.message));
 });
@@ -1703,6 +1693,6 @@ document.getElementById('languageExclusions').addEventListener('change', () => {
 
 function updateAdvancedSearchSummary() {
   const count=document.querySelectorAll('input[name="excludeLanguage"]:checked').length+(document.getElementById('codaOnly').checked?1:0);
-  document.getElementById('advancedSearchSummary').textContent='추가 검색 옵션'+(count?` · ${count}개 적용 중`:'');
+  document.getElementById('advancedSearchSummary').textContent='고급 검색'+(count?` · ${count}개 적용 중`:'');
 }
 updateAdvancedSearchSummary();

@@ -63,3 +63,21 @@ class JapaneseSearch(unittest.TestCase):
             self.assertEqual(set(ids['ids']),{'0','1'})
         self.data['clips'][0]['transcript']='カ'
         self.assertEqual(self.find('eu do'),['1'])
+
+    def test_unified_search_preserves_original_and_spoken_boundaries(self):
+        self.add('何？')
+        self.add('なに')
+        self.add('ナニ')
+        self.add('な')
+        self.add('あんあ')
+        self.add('力が抜けてくんだけど')
+        client = TestClient(app.app)
+        for q in ('nani','나니','나ㄴ','ㅏ니','何'):
+            result = client.get('/api/search',params={'q':q}).json()
+            self.assertEqual({c['id'] for c in result['results']}, {'0','1','2'}, q)
+            self.assertEqual({c['display_name'] for c in result['results']}, {'nani'})
+        self.assertEqual(client.get('/api/search/ids',params={'q':'ㄴ아'}).json()['ids'], ['4'])
+        results = client.get('/api/search').json()['results']
+        names = {c['transcript']: c['display_name'] for c in results}
+        self.assertEqual(names['力が抜けてくんだけど'],'chikaraganuketekundakedo')
+        self.assertEqual(names['何？'],'nani')

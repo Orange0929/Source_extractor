@@ -4,7 +4,7 @@ window.editClipTranscript = function (clip) {
     const dialog = document.createElement('dialog');
     dialog.style.cssText = 'width:min(620px,90vw);background:#20232b;color:#eee;border:1px solid #687080;border-radius:12px;padding:24px';
     dialog.innerHTML = `<h2>대사 수정</h2>
-      <p>들리는 대사를 입력하세요. 모든 검색 모드에 반영됩니다. 오디오와 시간 구간은 유지됩니다.</p>
+      <p>들리는 대사를 입력하세요. 일본어는 목록과 저장 파일명에 로마자로 표시됩니다. 오디오와 시간 구간은 유지됩니다.</p>
       <label>대사<textarea rows="5" maxlength="20000" style="display:block;width:100%;box-sizing:border-box;margin:12px 0"></textarea></label>
       <details><summary>처음 저장된 대사</summary><p class="original" style="white-space:pre-wrap"></p><button type="button" class="restore">원문을 입력창에 복원</button></details>
       <p role="status" class="status" style="color:#ffbf87"></p>
