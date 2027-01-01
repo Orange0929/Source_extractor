@@ -1,7 +1,9 @@
 """Single-consumer scheduler and killable, reusable Whisper subprocess."""
 import atexit
+from collections import deque
 from concurrent.futures import Future
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -10,6 +12,66 @@ import subprocess
 import sys
 import threading
 import time
+
+MODELS = ('tiny', 'base', 'small', 'medium', 'turbo', 'large-v3')
+DELAYS = {'eco':1.0, 'balanced':.15, 'maximum':0}
+
+
+def default_model():
+    model = os.environ.get('WHISPER_MODEL', 'small')
+    return model if model in MODELS else 'default'
+
+
+def duration(job):
+    value = job.get('duration')
+    return value if isinstance(value, (int, float)) and math.isfinite(value) and value > 0 else 0
+
+
+class AnalysisTime:
+    """Session calibration for the serial queue. Exclude downloads and idle time."""
+    def __init__(self):
+        self.samples = deque(maxlen=24)
+        self.key = self.started = self.job_id = None
+
+    def ready(self, job_id, key):
+        if self.key != key:
+            self.samples.clear()
+        self.key, self.job_id, self.started = key, job_id, time.monotonic()
+
+    def finish(self, job_id, job):
+        if self.job_id == job_id and self.started is not None:
+            if job.get('status') == 'done' and duration(job):
+                self.samples.append((duration(job), time.monotonic() - self.started))
+            self.started = self.job_id = None
+
+    def remaining(self, jobs, delay):
+        current = next((j for j in jobs if j.get('status') == 'running'), None)
+        queued = [j for j in jobs if j.get('status') == 'queued']
+        if current and (self.started is None or current.get('job_id') != self.job_id):
+            return None
+        if not current and not queued:
+            return None
+        elapsed = time.monotonic() - self.started if current else 0
+        fraction = min(.99, max(0, current.get('progress', 0)/100)) if current else 0
+        samples = list(self.samples)
+        # A long first recording can give us a rate before any file finishes.
+        live_rate = None
+        if current and fraction > 0 and elapsed >= 2 and duration(current):
+            live_rate = elapsed / (duration(current) * fraction)
+            if not samples:
+                samples.append((duration(current) * fraction, elapsed))
+        if not samples:
+            return None
+        mean_length = sum(length for length, _ in samples) / len(samples)
+        rate = sum(seconds for _, seconds in samples) / (mean_length * len(samples))
+        seconds = sum((duration(j) or mean_length) * rate for j in queued)
+        if current:
+            predicted = (duration(current) or mean_length) * (live_rate or rate)
+            # Don't keep promising a few seconds when there's no progress.
+            if elapsed >= predicted and not fraction:
+                return None
+            seconds += max(0, predicted - max(predicted * fraction, elapsed))
+        return max(1, math.ceil(seconds + delay * len(queued)))
 
 
 def atomic(path, data):
@@ -22,13 +84,16 @@ def atomic(path, data):
 class Manager:
     def __init__(self, root, command=None):
         self.path = Path(root)/'.desktop'/'stt_settings.json'
-        self.settings = {'device':'auto', 'performance':'balanced', 'threads':0, 'gpu_index':0}
+        self.settings = {'device':'auto', 'performance':'balanced', 'threads':0, 'gpu_index':0,
+                         'model':default_model()}
+        self.timing = AnalysisTime()
         self.paused = False
         self.pause_revision = 0
         try:
             saved = json.loads(self.path.read_text(encoding='utf-8'))
             if not isinstance(saved, dict): raise ValueError('invalid settings')
             self.settings.update({k:saved[k] for k in self.settings if k in saved})
+            if self.settings['model'] not in (*MODELS, 'default'): self.settings['model']=default_model()
             if self.settings['device'] not in ('auto','cpu','cuda'): self.settings['device']='auto'
             if self.settings['performance'] not in ('eco','balanced','maximum'): self.settings['performance']='balanced'
             if type(self.settings['threads']) is not int or not 0 <= self.settings['threads'] <= (os.cpu_count() or 1): self.settings['threads']=0
@@ -47,12 +112,11 @@ class Manager:
         self.thread.start()
         atexit.register(self.close)
 
-    def _save(self): atomic(self.path, self.settings)
-
     def configure(self, data):
         settings = dict(self.settings)
         for key in settings:
             if key in data: settings[key] = data[key]
+        if settings['model'] not in (*MODELS, 'default'): raise ValueError('잘못된 Whisper 모델')
         if settings['device'] not in ('auto','cpu','cuda'): raise ValueError('잘못된 분석 장치')
         if settings['performance'] not in ('eco','balanced','maximum'): raise ValueError('잘못된 성능 모드')
         if type(settings['threads']) is not int or not 0 <= settings['threads'] <= (os.cpu_count() or 1):
@@ -60,8 +124,10 @@ class Manager:
         if type(settings['gpu_index']) is not int or not 0 <= settings['gpu_index'] <= 63:
             raise ValueError('잘못된 GPU 번호')
         with self.cv:
+            atomic(self.path, settings)
+            if settings != self.settings:
+                self.timing = AnalysisTime()
             self.settings = settings
-            self._save()
         return self.status()
 
     def status(self):
@@ -99,7 +165,7 @@ class Manager:
                     self.current = None
                     if self.paused: self.terminate()
             # Throttle between files without changing recognition parameters.
-            delay = {'eco':1.0,'balanced':.15,'maximum':0}.get(self.settings['performance'],.15)
+            delay = DELAYS[self.settings['performance']]
             with self.cv: self.cv.wait(timeout=delay)
 
     def terminate(self):
@@ -158,7 +224,12 @@ class Manager:
             try: message = messages.get(timeout=.1)
             except queue.Empty: continue
             if message['type']=='device':
-                with self.cv: self.actual = message['actual']
+                with self.cv:
+                    self.actual = message['actual']
+                    if self.actual.get('device') and request['settings'] == self.settings:
+                        self.timing.ready(request.get('job_id'), (self.actual['device'], self.actual.get('model')))
+                    else:
+                        self.timing.started = self.timing.job_id = None
             elif message['type']=='progress': progress(message['job'])
             elif message['type']=='result': return message['result']
             elif message['type']=='exit':
@@ -208,6 +279,9 @@ def install(core):
         core.set_job(job_id,status=result['status'],message=result['message'],
                      progress=100 if result['status']=='done' else 0,
                      clips_created=len(result['clips']) if result['status']=='done' else 0)
+        job = core.get_job(job_id) or {}
+        with manager.cv:
+            manager.timing.finish(job_id, job)
         core.audit('stt_result',job_id=job_id,status=result['status'],actual=manager.actual)
     core.run_stt_job = run
 
@@ -233,8 +307,12 @@ def install(core):
         result = manager.status()
         with core.JOBS_LOCK:
             jobs = list(core.JOBS.values())
+            active = [dict(j) for j in jobs if j.get('status') in ('running', 'queued')]
             result['counts'] = {state:sum(j.get('status')==state for j in jobs) for state in ('done','error','cancelled')}
             result['filename'] = next((j.get('filename','') for j in jobs if j.get('status')=='running'), '')
+        with manager.cv:
+            result['eta_seconds'] = (None if manager.paused else
+                                     manager.timing.remaining(active, DELAYS[manager.settings['performance']]))
         return result
 
     @core.app.post('/api/stt/settings')

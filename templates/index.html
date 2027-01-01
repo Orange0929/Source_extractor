@@ -90,6 +90,7 @@
       <!-- ✅ 여러 job 진행 표시 -->
       <div id="sttControl" class="stt-transport" hidden>
         <p id="sttStatus" class="hint" role="status"></p>
+        <p id="sttEta" class="hint" hidden></p>
         <div class="row"><button id="sttPause" type="button" class="ghost">일시정지</button><button id="sttResume" type="button" class="ghost">재개</button><button id="sttStop" type="button" class="danger">분석 중단</button></div>
         <p id="sttNotice" class="hint" role="status"></p>
       </div>
@@ -254,6 +255,18 @@
     <section aria-labelledby="sttSettingsTitle">
       <h3 id="sttSettingsTitle">Whisper 음성 분석</h3>
       <p class="hint">모든 프로필에 공통으로 적용됩니다.</p>
+      <label class="settings-field" for="sttModel"><span>인식 모델</span>
+        <select id="sttModel" aria-describedby="sttModelHelp">
+          <option value="tiny">Tiny · 최소 사양</option>
+          <option value="base">Base · 저사양</option>
+          <option value="small" selected>Small · 기본</option>
+          <option value="medium">Medium · 정밀</option>
+          <option value="turbo">Large-v3 Turbo · GPU 권장</option>
+          <option value="large-v3">Large-v3 · 고사양</option>
+          <option value="default" hidden>기존 환경 설정 (WHISPER_MODEL)</option>
+        </select>
+      </label>
+      <p id="sttModelHelp" class="hint">처음 쓰는 모델은 분석 시작 시 다운로드합니다. 변경은 다음 파일부터 적용하며 이미 분석한 대사는 유지합니다.</p>
       <label class="settings-field" for="sttDevice"><span>분석 장치</span><select id="sttDevice"><option value="auto">자동 (GPU 사용 불가 시 CPU)</option><option value="cuda">NVIDIA GPU</option><option value="cpu">CPU</option></select></label>
       <label class="settings-field" for="sttPerformance"><span>성능 모드</span><select id="sttPerformance"><option value="eco">절전</option><option value="balanced">균형</option><option value="maximum">최대 성능</option></select></label>
       <p class="hint">사용하는 CPU 스레드와 파일 사이 대기를 조절합니다. 인식 품질은 바꾸지 않으며 GPU 사용률을 일정 비율로 고정하지는 않습니다.</p>

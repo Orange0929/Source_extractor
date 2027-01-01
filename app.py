@@ -734,7 +734,7 @@ def score_contains(needle: str, hay: str) -> int:
 # =========================
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    static_files = tuple(BASE_DIR / "static" / name for name in ("style.css", "app.js", "audio_plot.js", "editor_transport.js", "desktop_ui.js"))
+    static_files = tuple(BASE_DIR / "static" / name for name in ("style.css", "app.js", "audio_plot.js", "editor_transport.js", "desktop_ui.js", "stt_control.js", "stt_settings.css"))
     asset_version = max((path.stat().st_mtime_ns for path in static_files), default=0)
     response = templates.TemplateResponse(
         request=request,
@@ -1706,7 +1706,8 @@ def submit_audio_job(audio):
         if not any(a['id'] == audio_id for a in data['audios']):
             return None
         set_job(job_id, status='queued', progress=0, message='대기중...',
-                filename=audio.get('orig_filename') or audio['path'], audio_id=audio_id, profile_id=audio['profile_id'])
+                duration=audio.get('duration'), filename=audio.get('orig_filename') or audio['path'],
+                audio_id=audio_id, profile_id=audio['profile_id'])
         for item in data['audios']:
             if item['id'] == audio_id:
                 item['stt_status'] = 'queued'
