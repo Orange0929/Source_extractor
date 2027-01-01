@@ -21,6 +21,9 @@ def main():
     for line in sys.stdin:
         request = json.loads(line)
         settings = request['settings']
+        model_name = settings.get('model', 'default')
+        if model_name == 'default':
+            model_name = core.WHISPER_MODEL_NAME
         count = os.cpu_count() or 1
         threads = settings['threads'] or {'eco':max(1,count//4),'balanced':max(1,count//2),'maximum':count}[settings['performance']]
         fallback = ''
@@ -32,14 +35,15 @@ def main():
             if device=='cpu': fallback = '사용 가능한 NVIDIA GPU 런타임이 없어 CPU 사용'
         def execute(device):
             nonlocal model, model_key
-            send({'type':'device','actual':dict(device=None,threads=threads,message=device+' 모델 준비 중…')})
-            key = (device,threads,core.WHISPER_MODEL_NAME,settings.get('gpu_index',0))
+            key = (device,threads,model_name,settings.get('gpu_index',0))
             if model_key != key:
+                send({'type':'device','actual':dict(device=None,model=model_name,threads=threads,
+                                                    message=device+' 모델 준비 중 · 첫 사용 시 다운로드…')})
                 model = None;model_key = None
                 compute = 'float16' if device=='cuda' else 'int8'
-                model = WhisperModel(core.WHISPER_MODEL_NAME,device=device,compute_type=compute,cpu_threads=threads,num_workers=1,device_index=settings.get('gpu_index',0) if device=='cuda' else 0)
+                model = WhisperModel(model_name,device=device,compute_type=compute,cpu_threads=threads,num_workers=1,device_index=settings.get('gpu_index',0) if device=='cuda' else 0)
                 model_key = key
-            send({'type':'device','actual':dict(device=device,threads=threads,gpu_index=settings.get('gpu_index',0) if device=='cuda' else None,message=fallback or '분석 준비 완료')})
+            send({'type':'device','actual':dict(device=device,model=model_name,threads=threads,gpu_index=settings.get('gpu_index',0) if device=='cuda' else None,message=fallback or '분석 준비 완료')})
             core.get_whisper_model = lambda:model
             result = {'status':'error','message':'분석 결과 없음','clips':[]}
             core.load_data = lambda:{'clips':[]}

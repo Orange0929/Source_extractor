@@ -13,7 +13,7 @@ for(const match of fs.readFileSync('templates/index.html','utf8').matchAll(/<([a
  if(id)elements.set(id[1],{value:'',hidden:false,listeners:{},removeAttribute(name){delete this[name];},replaceChildren(...options){this.options=options;},
   addEventListener(name,fn){this.listeners[name]=fn;},
   showModal(){this.open=true;},close(){this.open=false;this.listeners.close?.();},
-  querySelectorAll(){return ['sttDevice','sttPerformance','sttThreads','sttThreadMode'].map(id=>elements.get(id));}});
+  querySelectorAll(){return ['sttModel','sttDevice','sttPerformance','sttThreads','sttThreadMode'].map(id=>elements.get(id));}});
  if(tag.toLowerCase()==='script'&&attrs.includes('/static/stt_control.js')){
   if(/\bdefer\b/.test(attrs))deferred.push(run);else run();
  }
@@ -24,6 +24,8 @@ for(const fn of deferred)fn();
  const el=id=>elements.get(id);
  await el('btnAppSettings').onclick();assert.equal(el('appSettings').open,true);
  assert.match(el('sttHardwareStatus').textContent,/Test CPU/);
+ assert.equal(el('sttModel').value,'small');
+ el('sttModel').value='turbo';el('sttModel').listeners.input();
  assert.equal(el('sttThreadManual').hidden,true);
  assert.match(el('sttThreadHelp').textContent,/8 \/ 16/);
  el('sttThreadMode').value='manual';el('sttThreadMode').listeners.input();
@@ -32,11 +34,15 @@ for(const fn of deferred)fn();
  await el('sttSave').onclick();assert.equal(state.settings.device,'cpu');assert.equal(state.settings.threads,3);
  el('sttSettingsClose').onclick();assert.equal(el('appSettings').open,false);
  await el('btnAppSettings').onclick();assert.equal(el('sttDevice').value,'cpu');
+ assert.equal(state.settings.model,'turbo');assert.equal(el('sttModel').value,'turbo');
  el('sttThreadMode').value='auto';el('sttThreadMode').listeners.input();
  assert.equal(el('sttThreadManual').hidden,true);await el('sttSave').onclick();
  assert.equal(state.settings.threads,0);
  installState={busy:true,phase:'downloading',message:'Downloading',downloaded_bytes:50,total_bytes:100};
  await el('btnAppSettings').onclick();assert.equal(el('sttInstallProgress').value,50);assert.match(el('sttInstallSize').textContent,/50.0%/);
  installState.phase='installing';await el('btnAppSettings').onclick();assert.equal(el('sttInstallProgress').value,undefined);
+ Object.assign(state,{running:true,waiting:2,eta_seconds:3720,actual:{device:'cpu',model:'turbo'}});
+ await el('btnAppSettings').onclick();assert.match(el('sttEta').textContent,/turbo.*1시간 2분/);
+ state.paused=true;await el('btnAppSettings').onclick();assert.equal(el('sttEta').hidden,true);
  console.log('Template-order settings open/save/close/reopen passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

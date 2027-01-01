@@ -6,7 +6,8 @@ import time
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from stt_manager import Manager
+from stt_manager import Manager, AnalysisTime
+from unittest.mock import patch
 
 FAKE = '''import sys,json,time
 for line in sys.stdin:
@@ -46,9 +47,11 @@ class Tests(unittest.TestCase):
   m.pause();next_file=m.submit(lambda:123);finish.set();f.result(3)
   self.assertFalse(next_file.done());m.resume();self.assertEqual(next_file.result(3),123)
  def test_settings_persist_and_validate(self):
-  m=self.manager;m.configure({'device':'cpu','performance':'eco','threads':1});m.pause()
+  m=self.manager;m.configure({'device':'cpu','performance':'eco','threads':1,'model':'turbo'});m.pause()
   other=Manager(self.root);self.addCleanup(other.close)
   self.assertFalse(other.paused);self.assertEqual(other.settings['threads'],1)
+  self.assertEqual(other.settings['model'],'turbo')
+  with self.assertRaises(ValueError):m.configure({'model':'invalid/model'})
   with self.assertRaises(ValueError):m.configure({'device':'invalid'})
   with self.assertRaises(ValueError):m.configure({'threads':-1})
  def test_process_reused_and_progress_delivered(self):
@@ -70,6 +73,36 @@ class Tests(unittest.TestCase):
   self.worker.write_text('raise RuntimeError("boom")')
   with self.assertRaisesRegex(RuntimeError,'stt_worker.log'):
    self.manager.run({},threading.Event(),lambda _:None)
+
+
+class EstimateTests(unittest.TestCase):
+ @patch('stt_manager.time.monotonic')
+ def test_first_file_then_queue_and_device_change(self, clock):
+  eta=AnalysisTime()
+  current=dict(job_id='a',status='running',duration=100,progress=0)
+  jobs=[current, dict(status='queued',duration=50), dict(status='cancelled',duration=999)]
+  self.assertIsNone(eta.remaining(jobs,1))
+  clock.return_value=100
+  eta.ready('a',('cpu','small'))
+  self.assertIsNone(eta.remaining(jobs,1))
+  current['progress']=25
+  clock.return_value=110
+  self.assertEqual(eta.remaining(jobs,1),51)
+  clock.return_value=130
+  current['status']='done'
+  eta.finish('a',current)
+  self.assertEqual(eta.remaining(jobs,1),16)
+  eta.ready('b',('cuda','small'))
+  self.assertIsNone(eta.remaining(jobs,1))
+ @patch('stt_manager.time.monotonic')
+ def test_cancelled_file_and_idle_time_do_not_inflate_estimate(self,clock):
+  eta=AnalysisTime()
+  clock.side_effect=[0,2,500,800]
+  eta.ready('a','cpu')
+  eta.finish('a',dict(status='done',duration=10))
+  eta.ready('b','cpu')
+  eta.finish('b',dict(status='cancelled',duration=1))
+  self.assertEqual(eta.remaining([dict(status='queued',duration=30)],0),6)
 
 
 class WorkerTests(unittest.TestCase):

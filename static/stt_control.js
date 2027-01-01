@@ -75,13 +75,27 @@
     if(!response.ok)throw new Error(data.detail||data.error||'요청 실패');
     return data;
   }
+  function formatEta(seconds) {
+    if(!Number.isFinite(seconds))return '계산 중…';
+    if(seconds<5)return '5초 미만';
+    if(seconds<60)return '약 '+Math.ceil(seconds/5)*5+'초';
+    const mins=Math.ceil(seconds/60);
+    return ('약 '+(mins>=60?Math.floor(mins/60)+'시간 ':'')+(mins%60?mins%60+'분':'')).trim();
+  }
   function render(data) {
     latest=data;
     panel.hidden=!data.running && data.waiting===0;
     const actualName=data.actual.device==='cpu'?(hardware?.cpu.name||'CPU'):data.actual.device==='cuda'?(hardware?.gpus.find(g=>g.index===(data.actual.gpu_index||0))?.name||'NVIDIA GPU'):'미정';
-    find('sttDeviceStatus').textContent=`실제 장치: ${actualName} · ${data.actual.message||''}`;
+    const model=data.actual.model||data.settings.model||'small';
+    find('sttDeviceStatus').textContent=`실제 장치: ${actualName} · ${model} · ${data.actual.message||''}`;
+    const eta=find('sttEta');
+    eta.hidden=panel.hidden||data.paused;
+    eta.textContent=data.running && !data.actual.device && data.actual.model
+      ? `${model} · ${data.actual.message}`
+      : `${model} · 남은 분석 시간: ${formatEta(data.eta_seconds)} (현재 대기열 기준)`;
     if(!editing){
       devices();
+      find('sttModel').value=data.settings.model||'small';
       find('sttPerformance').value=data.settings.performance;
       find('sttThreadMode').value=data.settings.threads===0?'auto':'manual';
       find('sttThreads').value=data.settings.threads||1;
@@ -94,7 +108,7 @@
   async function refresh(){render(await request('/api/stt/control'));}
   dialog.querySelectorAll('select,input').forEach(el=>el.addEventListener('input',()=>{editing=true;threadHelp();}));
   find('sttSave').onclick=async()=>{
-    try {render(await request('/api/stt/settings',{device:find('sttDevice').value.startsWith('cuda:')?'cuda':find('sttDevice').value,gpu_index:find('sttDevice').value.startsWith('cuda:')?Number(find('sttDevice').value.split(':')[1]):(latest?.settings.gpu_index||0),performance:find('sttPerformance').value,threads:find('sttThreadMode').value==='auto'?0:Number(find('sttThreads').value)}));editing=false;
+    try {render(await request('/api/stt/settings',{model:find('sttModel').value,device:find('sttDevice').value.startsWith('cuda:')?'cuda':find('sttDevice').value,gpu_index:find('sttDevice').value.startsWith('cuda:')?Number(find('sttDevice').value.split(':')[1]):(latest?.settings.gpu_index||0),performance:find('sttPerformance').value,threads:find('sttThreadMode').value==='auto'?0:Number(find('sttThreads').value)}));editing=false;
       find('sttSettingsNotice').textContent='설정 저장됨. 현재 파일이 끝난 뒤 다음 분석부터 적용합니다.';await refresh();
     }catch(e){find('sttSettingsNotice').textContent=e.message;}
   };
