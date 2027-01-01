@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import japanese_sound
 import pitch_store
 import activity_log
 import time
@@ -618,106 +619,6 @@ def jp_kana_norm(text: str) -> str:
     return "".join(out)
 
 
-_ROMAJI_TABLE = [
-    ("kya", "きゃ"), ("kyu", "きゅ"), ("kyo", "きょ"),
-    ("gya", "ぎゃ"), ("gyu", "ぎゅ"), ("gyo", "ぎょ"),
-    ("sha", "しゃ"), ("shu", "しゅ"), ("sho", "しょ"),
-    ("sya", "しゃ"), ("syu", "しゅ"), ("syo", "しょ"),
-    ("ja", "じゃ"), ("ju", "じゅ"), ("jo", "じょ"),
-    ("jya", "じゃ"), ("jyu", "じゅ"), ("jyo", "じょ"),
-    ("cha", "ちゃ"), ("chu", "ちゅ"), ("cho", "ちょ"),
-    ("tya", "ちゃ"), ("tyu", "ちゅ"), ("tyo", "ちょ"),
-    ("nya", "にゃ"), ("nyu", "にゅ"), ("nyo", "にょ"),
-    ("hya", "ひゃ"), ("hyu", "ひゅ"), ("hyo", "ひょ"),
-    ("bya", "びゃ"), ("byu", "びゅ"), ("byo", "びょ"),
-    ("pya", "ぴゃ"), ("pyu", "ぴゅ"), ("pyo", "ぴょ"),
-    ("mya", "みゃ"), ("myu", "みゅ"), ("myo", "みょ"),
-    ("rya", "りゃ"), ("ryu", "りゅ"), ("ryo", "りょ"),
-    ("shi", "し"), ("chi", "ち"), ("tsu", "つ"),
-    ("fu", "ふ"),
-    ("ka", "か"), ("ki", "き"), ("ku", "く"), ("ke", "け"), ("ko", "こ"),
-    ("sa", "さ"), ("si", "し"), ("su", "す"), ("se", "せ"), ("so", "そ"),
-    ("ta", "た"), ("ti", "ち"), ("tu", "つ"), ("te", "て"), ("to", "と"),
-    ("na", "な"), ("ni", "に"), ("nu", "ぬ"), ("ne", "ね"), ("no", "の"),
-    ("ha", "は"), ("hi", "ひ"), ("hu", "ふ"), ("he", "へ"), ("ho", "ほ"),
-    ("ma", "ま"), ("mi", "み"), ("mu", "む"), ("me", "め"), ("mo", "も"),
-    ("ya", "や"), ("yu", "ゆ"), ("yo", "よ"),
-    ("ra", "ら"), ("ri", "り"), ("ru", "る"), ("re", "れ"), ("ro", "ろ"),
-    ("wa", "わ"), ("wo", "を"),
-    ("ga", "が"), ("gi", "ぎ"), ("gu", "ぐ"), ("ge", "げ"), ("go", "ご"),
-    ("za", "ざ"), ("zi", "じ"), ("zu", "ず"), ("ze", "ぜ"), ("zo", "ぞ"),
-    ("da", "だ"), ("di", "ぢ"), ("du", "づ"), ("de", "で"), ("do", "ど"),
-    ("ba", "ば"), ("bi", "び"), ("bu", "ぶ"), ("be", "べ"), ("bo", "ぼ"),
-    ("pa", "ぱ"), ("pi", "ぴ"), ("pu", "ぷ"), ("pe", "ぺ"), ("po", "ぽ"),
-    ("a", "あ"), ("i", "い"), ("u", "う"), ("e", "え"), ("o", "お"),
-    ("n", "ん"),
-]
-
-
-def romaji_to_hiragana(s: str) -> str:
-    x = re.sub(r"[^a-z]", "", (s or "").lower())
-    if not x:
-        return ""
-    out = []
-    i = 0
-    while i < len(x):
-        if i + 1 < len(x) and x[i] == x[i + 1] and x[i] in "kstphgzbdrjmc":
-            out.append("っ")
-            i += 1
-            continue
-        matched = False
-        for key, val in _ROMAJI_TABLE:
-            if x.startswith(key, i):
-                out.append(val)
-                i += len(key)
-                matched = True
-                break
-        if not matched:
-            i += 1
-    return "".join(out)
-
-
-def hangul_syllable_to_chojung(ch: str) -> Optional[Tuple[str, str]]:
-    if not is_hangul_syllable(ch):
-        return None
-    idx = ord(ch) - 0xAC00
-    cho = _CHO[idx // 588]
-    jung = _JUNG[(idx % 588) // 28]
-    return cho, jung
-
-
-KO_ONSET_TO_ROMA = {
-    "ㅇ": "", "ㄱ": "g", "ㄲ": "k", "ㅋ": "k",
-    "ㄴ": "n", "ㄷ": "d", "ㄸ": "t", "ㅌ": "t",
-    "ㄹ": "r", "ㅁ": "m", "ㅂ": "b", "ㅃ": "p", "ㅍ": "p",
-    "ㅅ": "s", "ㅆ": "s", "ㅈ": "j", "ㅉ": "ch", "ㅊ": "ch",
-    "ㅎ": "h",
-}
-KO_VOWEL_TO_ROMA = {
-    "ㅏ": "a", "ㅐ": "e", "ㅑ": "ya", "ㅒ": "ya",
-    "ㅓ": "o", "ㅔ": "e", "ㅕ": "yo", "ㅖ": "ye",
-    "ㅗ": "o", "ㅘ": "wa", "ㅙ": "we", "ㅚ": "o",
-    "ㅛ": "yo", "ㅜ": "u", "ㅝ": "wo", "ㅞ": "we", "ㅟ": "wi",
-    "ㅠ": "yu", "ㅡ": "u", "ㅢ": "i", "ㅣ": "i",
-}
-
-
-def hangul_to_hiragana_guess(s: str) -> str:
-    s2 = sanitize_text_keep_unicode(s)
-    romaji = []
-    for ch in s2:
-        cj = hangul_syllable_to_chojung(ch)
-        if not cj:
-            if ("a" <= ch.lower() <= "z"):
-                romaji.append(ch.lower())
-            continue
-        cho, jung = cj
-        r1 = KO_ONSET_TO_ROMA.get(cho, "")
-        r2 = KO_VOWEL_TO_ROMA.get(jung, "")
-        romaji.append(r1 + r2)
-    return romaji_to_hiragana("".join(romaji))
-
-
 # =========================
 # Scoring
 # =========================
@@ -1107,19 +1008,13 @@ def search_clips(q: str, profile_id: Optional[str], mode: str, coda_only: bool =
         boundary = continuous_boundary_query(q)
         needle = norm_continuous_phones(q)
     else:
-        raw = sanitize_text_keep_unicode(q)
-        has_kana = any(is_hiragana(ch) or is_katakana(ch) for ch in raw)
-        has_latin = bool(re.search(r"[A-Za-z]", raw))
-        has_hangul = any(is_hangul_syllable(ch) for ch in raw)
-
-        if has_kana:
-            needle = jp_kana_norm(raw)
-        elif has_latin:
-            needle = romaji_to_hiragana(raw)
-        elif has_hangul:
-            needle = hangul_to_hiragana_guess(raw)
-        else:
-            needle = ""
+        jp_query = japanese_sound.query_keys(q)
+        needle = jp_query[1]
+        # A whole-file label cannot reliably identify one of several segments.
+        from collections import Counter
+        counts = Counter(c.get('audio_id') for c in data['clips'])
+        labels = {a['id']: japanese_sound.filename_keys(a.get('orig_filename'))
+                  for a in data.get('audios', []) if counts[a['id']] == 1}
 
     if not needle:
         if q.strip():
@@ -1155,9 +1050,13 @@ def search_clips(q: str, profile_id: Optional[str], mode: str, coda_only: bool =
                 scored.append((s, c))
             continue
         else:
-            hay = c.get("jp_kana_norm") or jp_kana_norm(txt)
-            if not hay:
-                continue
+            score = japanese_sound.score(jp_query, japanese_sound.transcript_keys(txt))
+            label = labels.get(c.get('audio_id'))
+            if label:
+                score = max(score, japanese_sound.score(jp_query, label))
+            if score:
+                scored.append((score, c))
+            continue
 
         s = score_contains(needle, hay)
         if mode == "ko_sound":
