@@ -111,3 +111,22 @@ def score(query, keys):
     if not folded or folded not in keys[1]:
         return 0
     return 110 if literal in keys[0] else 100
+
+
+@lru_cache(maxsize=16384)
+def display_name(text):
+    """Derive the visible/export name without changing the editable original."""
+    if not _JP.search(text):
+        return text
+    name = _JP.sub(lambda m: _reading(m.group()).replace('|', '') or m.group(), text)
+    return re.sub(r'[、。！？!?「」『』…]+', '', name).strip() or text
+
+
+def boundary_match(text, tail):
+    # Only a written ん counts as a nasal coda, never the n onset in な.
+    for run in _JP.findall(text):
+        kana = _hiragana(run)
+        for match in re.finditer('ん', kana):
+            if _fold(_reading(kana[match.end():])).startswith(tail):
+                return True
+    return False

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import japanese_sound
+from japanese_sound import display_name
 import pitch_store
 import activity_log
 import time
@@ -823,7 +824,7 @@ def api_bulk_download_clips(req: BulkDeleteRequest):
 
                 wav_path = ensure_clip_cache(clip, audio)
                 safe_base = make_safe_filename(
-                    (clip.get("transcript") or "").strip(),
+                    display_name((clip.get("transcript") or "").strip()),
                     fallback="clip",
                     max_len=80,
                 )
@@ -919,7 +920,7 @@ def api_create_manual_clip(req: ManualClipRequest):
         data["clips"].append(clip)
         save_data(data)
 
-    return {"ok": True, "clip": clip}
+    return {"ok": True, "clip": dict(clip, display_name=display_name(clip["transcript"]))}
 
 
 class TranscriptEditRequest(BaseModel):
@@ -947,7 +948,7 @@ def api_edit_transcript(clip_id: str, req: TranscriptEditRequest):
         clip["transcript_edited_at"] = now_iso()
         save_data(data)
     audit("clip_transcript_edited", clip_id=clip_id, profile_id=clip.get("profile_id"), audio_id=clip.get("audio_id"))
-    return {"ok": True, "clip": clip}
+    return {"ok": True, "clip": dict(clip, display_name=display_name(clip["transcript"]))}
 
 
 @app.delete("/api/clips/{clip_id}")
@@ -1000,6 +1001,13 @@ def search_clips(q: str, profile_id: Optional[str], mode: str, coda_only: bool =
             for ch in unicodedata.normalize('NFC', c.get('transcript') or ''))]
         return sorted(matches, key=lambda c: (c.get('created_at') or '', c.get('id') or ''), reverse=True)
 
+    if mode in ("continuous", "jp_sound") and q.strip():
+        from collections import Counter
+        jp_query = japanese_sound.query_keys(q)
+        counts = Counter(c.get('audio_id') for c in data['clips'])
+        labels = {a['id']: japanese_sound.filename_keys(a.get('orig_filename'))
+                  for a in data.get('audios', []) if counts[a['id']] == 1}
+
     if mode == "basic":
         needle = norm_basic(q)
     elif mode == "ko_sound":
@@ -1007,16 +1015,17 @@ def search_clips(q: str, profile_id: Optional[str], mode: str, coda_only: bool =
     elif mode == "continuous":
         boundary = continuous_boundary_query(q)
         needle = norm_continuous_phones(q)
+        literal = norm_basic(q)
+        # Keep English words and digits searchable without silently dropping
+        # letters the Korean phone parser cannot represent.
+        if re.search(r'[0-9fqvxz]', q.lower()):
+            needle = ''
+        if not needle and q.strip() and not (literal or jp_query[1]):
+            return []
     else:
-        jp_query = japanese_sound.query_keys(q)
-        needle = jp_query[1]
-        # A whole-file label cannot reliably identify one of several segments.
-        from collections import Counter
-        counts = Counter(c.get('audio_id') for c in data['clips'])
-        labels = {a['id']: japanese_sound.filename_keys(a.get('orig_filename'))
-                  for a in data.get('audios', []) if counts[a['id']] == 1}
+        needle = jp_query[1] if q.strip() else ''
 
-    if not needle:
+    if not needle and not (mode == "continuous" and q.strip()):
         if q.strip():
             return []
         return sorted(
@@ -1042,20 +1051,23 @@ def search_clips(q: str, profile_id: Optional[str], mode: str, coda_only: bool =
             if boundary:
                 if matches_continuous_boundary(txt, boundary):
                     scored.append((120, c))
+                elif boundary[0] == 'ㄴ' and jp_query[1].startswith('n') and len(jp_query[1]) > 1 and japanese_sound.boundary_match(txt, jp_query[1][1:]):
+                    scored.append((120, c))
                 continue
-            hay = norm_continuous_phones(txt)
-            strict_score = score_contains(needle, hay)
-            s = strict_score
-            if s > 0:
-                scored.append((s, c))
-            continue
+            s = score_contains(literal, norm_basic(txt))
+            if needle and re.search(r'[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z]', txt):
+                s = max(s, score_contains(needle, norm_continuous_phones(txt)))
         else:
-            score = japanese_sound.score(jp_query, japanese_sound.transcript_keys(txt))
-            label = labels.get(c.get('audio_id'))
-            if label:
-                score = max(score, japanese_sound.score(jp_query, label))
-            if score:
-                scored.append((score, c))
+            s = 0
+
+        if mode in ('continuous', 'jp_sound'):
+            if jp_query[1]:
+                s = max(s, japanese_sound.score(jp_query, japanese_sound.transcript_keys(txt)))
+                label = labels.get(c.get('audio_id'))
+                if label:
+                    s = max(s, japanese_sound.score(jp_query, label))
+            if s:
+                scored.append((s, c))
             continue
 
         s = score_contains(needle, hay)
@@ -1078,7 +1090,7 @@ def search_clips(q: str, profile_id: Optional[str], mode: str, coda_only: bool =
 def api_search_ids(
     q: str = "",
     profile_id: Optional[str] = None,
-    mode: str = "basic",
+    mode: str = "continuous",
     coda_only: bool = False,
     exclude_languages: str = "",
 ):
@@ -1092,7 +1104,7 @@ def api_search(
     profile_id: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
-    mode: str = "basic",
+    mode: str = "continuous",
     coda_only: bool = False,
     exclude_languages: str = "",
 ):
@@ -1102,7 +1114,7 @@ def api_search(
     page = matches[offset:offset + limit]
     total = len(matches)
     return {
-        "results": page,
+        "results": [dict(c, display_name=display_name(c.get("transcript") or "")) for c in page],
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -1432,12 +1444,12 @@ def api_clip_audio(clip_id: str):
     except (OSError, subprocess.CalledProcessError) as e:
         return JSONResponse({"error": f"ffmpeg 실패: {e}"}, status_code=500)
 
-    transcript = (clip.get("transcript") or "").strip()
+    transcript = display_name((clip.get("transcript") or "").strip())
     safe_base = make_safe_filename(transcript, fallback="clip", max_len=80)
 
     same = []
     for c in data.get("clips", []):
-        t = (c.get("transcript") or "").strip()
+        t = display_name((c.get("transcript") or "").strip())
         b = make_safe_filename(t, fallback="clip", max_len=80)
         if b == safe_base:
             same.append(c)
