@@ -547,7 +547,6 @@ function renderResults(items, append = false) {
 }
 
 async function doSearch(append = false) {
-  if (window.breathView?.active()) return window.breathView.refresh();
   const request = ++searchRequest;
   const offset = append ? lastResults.length : 0;
   const url = buildSearchUrl("/api/search", { limit: PAGE_SIZE, offset });
@@ -1201,7 +1200,7 @@ document.getElementById('btnRedoWhisper').addEventListener('click', async ev => 
     const summary = plan.name + ' · Whisper ' + plan.model + ' · 원본 ' + plan.count + '개\n' +
       '제외: 직접 수정한 원본 ' + plan.edited + '개 · 분석 중 ' + plan.active + '개 · 원본 누락 ' + plan.missing + '개';
     if (!plan.count) return alert(summary);
-    if (!confirm(summary + '\n\n새 결과가 있는 파일부터 기존 자동 대사를 교체합니다. 수동 클립과 숨소리는 유지됩니다.\n재분석할까요?')) return;
+    if (!confirm(summary + '\n\n새 결과가 있는 파일부터 기존 자동 대사를 교체합니다. 수동 클립은 유지됩니다.\n재분석할까요?')) return;
     const result = await apiPostJson(url, {confirm:plan});
     selectedClipIds.clear();
     updateBulkDeleteButton();

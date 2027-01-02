@@ -46,7 +46,6 @@ class EditorTransport {
     url.searchParams.set('start_s', start.toFixed(6));
     url.searchParams.set('end_s', end.toFixed(6));
     url.searchParams.set('download', 'false');
-    if (window.breathView?.boost()) url.searchParams.set('breath_preview', 'true');
     this.media.src = url.toString(); this.media.load();
   }
   playSelectionFromCursor(audioId, selectionStart, selectionEnd) {
