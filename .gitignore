@@ -5,6 +5,8 @@ uploads/
 clips_cache/
 timeline_cache/
 waveform_cache/
+breath_models/
+breaths.sqlite3*
 exports/
 imports_tmp/
 
