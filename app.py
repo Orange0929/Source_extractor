@@ -1355,6 +1355,7 @@ def api_audio_range(
     end_s: float,
     filename: str = "선택 구간",
     download: bool = True,
+    breath_preview: bool = False,
 ):
     audio, _ = _find_audio(audio_id)
     if not audio:
@@ -1391,6 +1392,22 @@ def api_audio_range(
             return JSONResponse({'error':f'구간 저장 실패: {exc}'},status_code=500)
         finally:
             tmp.unlink(missing_ok=True)
+    if breath_preview and not download and end_s - start_s <= 30:
+        # Boost only the in-memory audition. Never rewrite the shared WAV cache.
+        import io
+        import wave
+        import numpy as np
+        from fastapi.responses import Response
+        out = io.BytesIO()
+        with wave.open(str(cache_path), 'rb') as source:
+            params = source.getparams()
+            samples = np.frombuffer(source.readframes(params.nframes), dtype='<i2').astype('f')
+        peak = float(np.max(np.abs(samples), initial=0))
+        gain = max(1., min(32., 16384 / max(peak, 1)))
+        with wave.open(out, 'wb') as dest:
+            dest.setparams(params)
+            dest.writeframes((samples * gain).astype('<i2').tobytes())
+        return Response(out.getvalue(), media_type='audio/wav')
     mime = {'wav':'audio/wav','mp3':'audio/mpeg','flac':'audio/flac','m4a':'audio/mp4','aac':'audio/aac','ogg':'audio/ogg'}[ext]
     safe_base = make_safe_filename(filename, fallback='선택 구간', max_len=80)
     if Path(safe_base).suffix.lower() in ('.wav','.mp3','.flac','.m4a','.aac','.ogg'):

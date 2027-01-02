@@ -57,9 +57,11 @@ class Breaths:
         with self.db() as db:
             return db.execute('SELECT coalesce((SELECT auto FROM settings),1)').fetchone()[0] == 1
 
-    def enqueue(self, ids, retry=False):
+    def enqueue(self, ids, retry=False, redo=False):
         with self.db() as db:
             db.executemany("INSERT OR IGNORE INTO items(id,state) VALUES (?, 'queued')", [(i,) for i in ids])
+            if redo:
+                db.executemany("UPDATE items SET state='queued' WHERE id=? AND state='done'", [(i,) for i in ids])
             if retry:
                 db.executemany("UPDATE items SET state='queued', error=NULL WHERE id=? AND state='error'", [(i,) for i in ids])
         if retry:
@@ -83,7 +85,7 @@ class Breaths:
         rows = self.rows(audios)
         for a in audios:
             row = rows[a['id']]
-            if row and row[0] == 'done':
+            if row and row[1]:
                 a['breath_v1'] = [row[1].hex(), json.loads(row[2])]
 
     def unpack(self, audios):
@@ -183,8 +185,8 @@ class Breaths:
                     result = json.loads(line)
                     error = result.get('error')
                     with self.db() as db:
-                        db.execute("UPDATE items SET state=?,scores=?,error=? WHERE id=? AND state='queued'",
-                                   ('error' if error else 'done', bytes.fromhex(result.get('scores', '')), error, self.current))
+                        db.execute("UPDATE items SET state=?,scores=coalesce(?,scores),error=? WHERE id=? AND state='queued'",
+                                   ('error' if error else 'done', None if error else bytes.fromhex(result['scores']), error, self.current))
                     if error:
                         self.core.audit('breath_error', audio_id=self.current, error=error)
                     self.current = None
@@ -203,7 +205,7 @@ class Breaths:
     def status(self, profile_id: str, sensitivity: str = 'balanced', include: bool = True):
         audios = self.profile(profile_id)
         rows = self.rows(audios, include)
-        threshold = {'strict': 128, 'balanced': 42, 'sensitive': 16}.get(sensitivity, 42)
+        threshold = {'strict': 128, 'balanced': 16, 'sensitive': 3}.get(sensitivity, 16)
         results = []
         errors = []
         done = pending = 0
@@ -217,10 +219,9 @@ class Breaths:
                 pending += 1
             if state == 'error':
                 errors.append(str(a.get('orig_filename') or aid) + ': ' + str(error))
-            if state != 'done':
-                continue
-            done += 1
-            if not include:
+            if state == 'done':
+                done += 1
+            if not include or not scores:
                 continue
             stars = json.loads(raw_stars)
             for start, end in intervals(scores, threshold):
@@ -235,12 +236,14 @@ class Breaths:
 
     def control(self, profile_id: str, action: str):
         ids = [a['id'] for a in self.profile(profile_id)]
-        if action == 'start':
-            self.enqueue(ids, retry=True)
+        if action in ('start', 'redo'):
+            self.enqueue(ids, retry=True, redo=action == 'redo')
         elif action == 'stop':
             with self.db() as db:
-                db.executemany("DELETE FROM items WHERE id=? AND state='queued' AND id!=?",
-                               [(aid, (self.current or '') if self.phase.startswith('분석 중') else '') for aid in ids])
+                current = self.current if self.phase.startswith('분석 중') else None
+                waiting = [(aid,) for aid in ids if aid != current]
+                db.executemany("UPDATE items SET state='done' WHERE id=? AND state='queued' AND scores IS NOT NULL", waiting)
+                db.executemany("DELETE FROM items WHERE id=? AND state='queued'", waiting)
         else:
             raise HTTPException(400, '잘못된 명령')
         return {'ok': True}
@@ -248,7 +251,7 @@ class Breaths:
     def star(self, audio_id: str, start: int, end: int, favorite: bool):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("SELECT scores, stars FROM items WHERE id=? AND state='done'", (audio_id,)).fetchone()
+            row = db.execute("SELECT scores, stars FROM items WHERE id=? AND scores IS NOT NULL", (audio_id,)).fetchone()
             if not row or not 0 <= start < end <= len(row[0]):
                 raise HTTPException(404, '분석 구간을 찾지 못했습니다.')
             stars = [n for n in json.loads(row[1]) if not start <= n < end]

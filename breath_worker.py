@@ -32,6 +32,27 @@ def features(x):
     return np.stack(np.broadcast_arrays(db, variance, crossings))[None].astype('f')
 
 
+def detect(session, audio, start, count):
+    # Context affects short utterances. Keep the native pass and combine it
+    # with a second pass whose edges are surrounded by a second of silence.
+    offset = start // 160
+    best = np.zeros(count, dtype='f')
+    for pad in (0, 16000):
+        samples = np.pad(audio, (pad, pad + max(0, 16000 - len(audio))))
+        pred = session.run(None, {'feat': features(samples)})[0].reshape(-1)
+        first = offset + pad // 160
+        scores = pred[first:first + count]
+        if len(scores) != count or not np.isfinite(scores).all():
+            raise ValueError('모델 출력 길이 또는 값 오류')
+        np.maximum(best, scores, out=best)
+    # A model can assign high scores to leading silence. Measure the actual
+    # samples in each 10 ms bin, not the padded features.
+    segment = audio[start:start + count * 160]
+    frames = np.pad(segment, (0, count * 160 - len(segment))).reshape(count, 160)
+    best[frames.std(axis=1) < 0.00025] = 0
+    return best
+
+
 def analyze(session, path):
     # Limit attention memory on long recordings. Include context at both seams.
     cmd = ['ffmpeg', '-nostdin', '-v', 'error', '-i', path, '-map', '0:a:0',
@@ -53,11 +74,7 @@ def analyze(session, path):
                 if np.max(np.abs(audio)) < 1e-6:
                     values.extend([0] * count)
                 else:
-                    feat = features(np.pad(audio, (0, max(0, 16000 - len(audio)))))
-                    pred = session.run(None, {'feat': feat})[0].reshape(-1)
-                    scores = pred[start // 160:start // 160 + count]
-                    if len(scores) != count or not np.isfinite(scores).all():
-                        raise ValueError('모델 출력 길이 또는 값 오류')
+                    scores = detect(session, audio, start, count)
                     values.extend(np.rint(scores.clip(0, 1) * 255).astype('uint8').tolist())
                 if size < block:
                     break

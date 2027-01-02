@@ -88,7 +88,7 @@
     if (!profile) {
       el('breathStatus').textContent = '프로필을 먼저 선택하세요.';
       el('breathProgress').value = 0;
-      el('breathStart').disabled = el('breathStop').disabled = true;
+      el('breathRedo').disabled = el('breathStart').disabled = el('breathStop').disabled = true;
       return;
     }
     const url = '/api/breaths?' + new URLSearchParams({profile_id:profile, sensitivity:el('breathLevel').value});
@@ -105,6 +105,7 @@
     el('breathStart').disabled = !blocked && total === done + pending;
     el('breathStart').textContent = blocked || failed ? '미분석·실패 다시 시도' : '미분석 숨소리 분석';
     el('breathStop').disabled = !pending;
+    el('breathRedo').disabled = !!pending || !done;
     const state = [profile,done,total,el('breathLevel').value].join(':');
     if (!force && (snapshot === state || activeEditorRow)) {
       el('breathRefresh').textContent = snapshot === state ? '결과 새로고침' : '새 결과 보기';
@@ -139,8 +140,16 @@
   el('breathOrder').onchange = el('breathStars').onchange = () => render();
   el('breathMore').onclick = () => render(true);
   el('breathRefresh').onclick = el('breathLevel').onchange = () => refresh(true).catch(report);
-  for (const action of ['start','stop']) {
-    el(action==='start'?'breathStart':'breathStop').onclick = async () => {
+  el('breathBoost').onchange = () => {
+    if (!activeEditorRow || !editorDuration) return;
+    editorTransport.stop();
+    loadSelectionPreview();
+    editorTransport.play();
+  };
+  for (const action of ['start','stop','redo']) {
+    el({start:'breathStart',stop:'breathStop',redo:'breathRedo'}[action]).onclick = async () => {
+      if (action === 'redo' && !confirm('현재 프로필의 숨소리만 다시 분석합니다. 대사와 원본은 유지됩니다. 계속할까요?')) return;
+      snapshot = '';
       try {
         await apiPostJson('/api/breaths/control?' + new URLSearchParams({profile_id:currentProfileId(),action}), {});
         await refresh();
@@ -151,7 +160,7 @@
     auto.checked = value;
     auto.disabled = false;
   }).catch(report);
-  window.breathView = {active, refresh, save:async()=>{
+  window.breathView = {active, refresh, boost:()=>active() && el('breathBoost').checked, save:async()=>{
     if (!auto.disabled) await apiPostJson('/api/breaths/settings?auto='+auto.checked,{});
   }};
   async function poll() {
