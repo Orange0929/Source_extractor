@@ -67,7 +67,6 @@ WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE", "int8")  # cpu면 int8 권�
 _whisper_model: Optional[WhisperModel] = None
 
 DATA_LOCK = threading.Lock()
-BREATHS = None
 
 def save_data_atomic(data: Dict[str, Any]):
     tmp = DATA_PATH.with_name(DATA_PATH.name + "." + uuid.uuid4().hex + ".tmp")
@@ -637,7 +636,7 @@ def score_contains(needle: str, hay: str) -> int:
 # =========================
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    static_files = tuple(BASE_DIR / "static" / name for name in ("style.css", "app.js", "audio_plot.js", "editor_transport.js", "desktop_ui.js", "stt_control.js", "stt_settings.css", "breaths.js"))
+    static_files = tuple(BASE_DIR / "static" / name for name in ("style.css", "app.js", "audio_plot.js", "editor_transport.js", "desktop_ui.js", "stt_control.js", "stt_settings.css"))
     asset_version = max((path.stat().st_mtime_ns for path in static_files), default=0)
     response = templates.TemplateResponse(
         request=request,
@@ -716,9 +715,6 @@ def _delete_profile_locked(profile_id: str):
     data["audios"] = [a for a in data["audios"] if a.get("id") not in audio_ids]
 
     save_data(data)
-    if BREATHS:
-        with BREATHS.db() as db:
-            db.executemany('DELETE FROM items WHERE id=?', [(aid,) for aid in audio_ids])
 
     try:
         for c in clips_to_delete:
@@ -1355,7 +1351,6 @@ def api_audio_range(
     end_s: float,
     filename: str = "선택 구간",
     download: bool = True,
-    breath_preview: bool = False,
 ):
     audio, _ = _find_audio(audio_id)
     if not audio:
@@ -1392,22 +1387,6 @@ def api_audio_range(
             return JSONResponse({'error':f'구간 저장 실패: {exc}'},status_code=500)
         finally:
             tmp.unlink(missing_ok=True)
-    if breath_preview and not download and end_s - start_s <= 30:
-        # Boost only the in-memory audition. Never rewrite the shared WAV cache.
-        import io
-        import wave
-        import numpy as np
-        from fastapi.responses import Response
-        out = io.BytesIO()
-        with wave.open(str(cache_path), 'rb') as source:
-            params = source.getparams()
-            samples = np.frombuffer(source.readframes(params.nframes), dtype='<i2').astype('f')
-        peak = float(np.max(np.abs(samples), initial=0))
-        gain = max(1., min(32., 16384 / max(peak, 1)))
-        with wave.open(out, 'wb') as dest:
-            dest.setparams(params)
-            dest.writeframes((samples * gain).astype('<i2').tobytes())
-        return Response(out.getvalue(), media_type='audio/wav')
     mime = {'wav':'audio/wav','mp3':'audio/mpeg','flac':'audio/flac','m4a':'audio/mp4','aac':'audio/aac','ogg':'audio/ogg'}[ext]
     safe_base = make_safe_filename(filename, fallback='선택 구간', max_len=80)
     if Path(safe_base).suffix.lower() in ('.wav','.mp3','.flac','.m4a','.aac','.ogg'):
@@ -1780,8 +1759,6 @@ def api_upload(profile_id: str = Form(...), audio: UploadFile = File(...), batch
                 data['audios'].append(record)
                 save_data(data)
             audit('upload_registered', **context, audio_id=record['id'], saved_path=str(saved_path))
-            if BREATHS:
-                BREATHS.uploaded(audio_id)
             jid = submit_audio_job(record)
             return {'ok':True, 'job_id':jid, 'audio':record, 'duplicate':False}
     except Exception as exc:
@@ -1811,8 +1788,6 @@ def api_export_profile(profile_id: str):
     if missing:
         return JSONResponse({"error": f"원본 파일이 없어 내보낼 수 없어요: {missing}"}, status_code=400)
 
-    if BREATHS:
-        BREATHS.pack(audios)
     export_data = {
         "profiles": [prof],
         "audios": audios,
@@ -1909,6 +1884,7 @@ async def api_import(file: UploadFile = File(...)):
         audio_id_map[old_aid] = new_aid
 
         na = dict(a)
+        na.pop('breath_v1', None)  # Ignore legacy analysis data in older ZIPs.
         # An imported profile must not resume a replacement from another install.
         na.pop('stt_redo_model', None)
         na["id"] = new_aid
@@ -1987,8 +1963,6 @@ async def api_import(file: UploadFile = File(...)):
         except OSError:
             pitch_warnings += 1
 
-    if BREATHS:
-        BREATHS.unpack(new_audios)
     with DATA_LOCK:
         data = load_data()
         data["profiles"].append(new_profile)
