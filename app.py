@@ -1629,23 +1629,32 @@ def run_stt_job(job_id: str, profile_id: str, audio_id: str, saved_path: Path):
 RETRY_LOCK = threading.Lock()
 
 
-def submit_audio_job(audio):
-    """Record outcomes on the audio so retries survive application restarts."""
+def register_audio_job(audio, redo_model=None):
     job_id = str(uuid.uuid4())
-    audio_id = audio['id']
+    set_job(job_id, status='queued', progress=0, message='대기중...',
+            duration=audio.get('duration'), filename=audio.get('orig_filename') or audio['path'],
+            audio_id=audio['id'], profile_id=audio['profile_id'], redo_model=redo_model)
+    audio.update(stt_status='queued', stt_job_id=job_id)
+    if redo_model:
+        audio['stt_redo_model'] = redo_model
+    else:
+        audio.pop('stt_redo_model', None)
+    return job_id
+
+
+def submit_audio_job(audio, redo_model=None):
     with DATA_LOCK:
         data = load_data()
-        if not any(a['id'] == audio_id for a in data['audios']):
+        item = next((a for a in data['audios'] if a['id'] == audio['id']), None)
+        if item is None:
             return None
-        set_job(job_id, status='queued', progress=0, message='대기중...',
-                duration=audio.get('duration'), filename=audio.get('orig_filename') or audio['path'],
-                audio_id=audio_id, profile_id=audio['profile_id'])
-        for item in data['audios']:
-            if item['id'] == audio_id:
-                item['stt_status'] = 'queued'
-                item['stt_job_id'] = job_id
+        job_id = register_audio_job(item, redo_model)
         save_data(data)
+    return dispatch_audio_job(item, job_id)
 
+
+def dispatch_audio_job(audio, job_id):
+    audio_id = audio['id']
     audit('analysis_queued', job_id=job_id, audio_id=audio_id, profile_id=audio['profile_id'], filename=audio.get('orig_filename'))
     def worker():
         audit('analysis_started', job_id=job_id, audio_id=audio_id, profile_id=audio['profile_id'])
@@ -1659,7 +1668,8 @@ def submit_audio_job(audio):
             with DATA_LOCK:
                 data = load_data()
                 for item in data['audios']:
-                    if item['id'] == audio_id:
+                    if item['id'] == audio_id and item.get('stt_job_id') == job_id:
+                        item.pop('stt_redo_model', None)
                         item['stt_status'] = job.get('status', 'error')
                         item['stt_message'] = job.get('message', '')
                 save_data(data)
@@ -1899,6 +1909,8 @@ async def api_import(file: UploadFile = File(...)):
         audio_id_map[old_aid] = new_aid
 
         na = dict(a)
+        # An imported profile must not resume a replacement from another install.
+        na.pop('stt_redo_model', None)
         na["id"] = new_aid
         na["profile_id"] = new_profile_id
         na["created_at"] = now_iso()

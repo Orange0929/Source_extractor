@@ -216,6 +216,8 @@ class Manager:
                 threading.Thread(target=read, daemon=True).start()
             process, messages = self.process, self.messages
             request = dict(request, settings=dict(self.settings))
+            if request.get('redo_model'):
+                request['settings']['model'] = request['redo_model']
             process.stdin.write(json.dumps(request,ensure_ascii=False)+'\n'); process.stdin.flush()
         while True:
             if cancel.is_set() or self.closed:
@@ -235,6 +237,10 @@ class Manager:
             elif message['type']=='exit':
                 self.terminate()
                 raise RuntimeError('분석 프로세스가 종료됐습니다. .desktop/stt_worker.log를 확인하세요.')
+
+
+def edited(clip):
+    return not clip.get('manual') and ('original_transcript' in clip or clip.get('transcript_edited_at'))
 
 
 def install(core):
@@ -262,7 +268,8 @@ def install(core):
     def run(job_id, profile_id, audio_id, path):
         cancel = core._get_cancel_event(job_id)
         core.set_job(job_id,status='running',progress=0,message='Whisper 분석 프로세스 준비 중…')
-        result = manager.run(dict(job_id=job_id,profile_id=profile_id,audio_id=audio_id,path=str(path)),cancel,
+        redo = core.get_job(job_id).get('redo_model')
+        result = manager.run(dict(redo_model=redo,job_id=job_id,profile_id=profile_id,audio_id=audio_id,path=str(path)),cancel,
                             lambda job:core.set_job(job_id,**job))
         # The child never writes profile data. Commit only complete results under
         # the existing lock, revalidating ownership and preserving edited clips.
@@ -270,9 +277,17 @@ def install(core):
             data = core.load_data()
             audio = next((a for a in data['audios'] if a['id']==audio_id),None)
             if result['status']=='done' and not cancel.is_set() and audio:
-                if not any(c.get('audio_id')==audio_id for c in data['clips']):
+                existing = [c for c in data['clips'] if c.get('audio_id') == audio_id]
+                if redo and (not result['clips'] or any(map(edited, existing))):
+                    result.update(clips=[], message='기존 대사 유지 · 새 인식 결과 없음 또는 직접 수정됨')
+                elif redo or not existing:
+                    if redo:
+                        data['clips'] = [c for c in data['clips']
+                                         if c.get('audio_id') != audio_id or c.get('manual')]
+                        audio['stt_model'] = redo
                     for clip in result['clips']: clip['profile_id'] = audio['profile_id']
                     data['clips'].extend(result['clips'])
+                audio.pop('stt_redo_model', None)
                 audio.update(stt_status='done',stt_message=result['message'])
                 core.save_data(data)
             elif cancel.is_set(): result.update(status='cancelled',message='중단됨')
@@ -301,6 +316,53 @@ def install(core):
 
     @core.app.get('/api/stt/hardware')
     def hardware(): return inventory.get()
+
+    @core.app.post('/api/profiles/{profile_id}/reanalyze')
+    def reanalyze(profile_id: str, data: dict):
+        model = manager.status()['settings']['model']
+        with core.RETRY_LOCK, core.DATA_LOCK:
+            db = core.load_data()
+            profile = next((p for p in db['profiles'] if p['id'] == profile_id), None)
+            if not profile:
+                raise core.HTTPException(404, '프로필을 찾지 못했습니다.')
+            protected = {c['audio_id'] for c in db['clips'] if edited(c)}
+            with core.JOBS_LOCK:
+                busy = {job.get('audio_id') for job in core.JOBS.values()
+                        if job.get('status') in ('running','queued') or
+                        (job.get('_future') and not job['_future'].done())}
+            targets = []
+            summary = dict(edited=0, active=0, missing=0, name=profile['name'], model=model)
+            for audio in db['audios']:
+                if audio['profile_id'] != profile_id:
+                    continue
+                if audio['id'] in protected:
+                    summary['edited'] += 1
+                elif audio['id'] in busy:
+                    summary['active'] += 1
+                elif not (core.UPLOAD_DIR / audio['path']).is_file():
+                    summary['missing'] += 1
+                else:
+                    targets.append(audio)
+            summary['count'] = len(targets)
+            if 'confirm' not in data:
+                return summary
+            if data['confirm'] != summary:
+                raise core.HTTPException(409, '모델이나 대상이 변경됐습니다. 다시 확인해 주세요.')
+            # Save the entire queue once, including the model for restart recovery.
+            batch = [(a, core.register_audio_job(a, model)) for a in targets]
+            try:
+                if batch:
+                    core.save_data(db)
+            except Exception:
+                with core.JOBS_LOCK:
+                    for _, jid in batch:
+                        core.JOBS.pop(jid, None)
+                raise
+        for audio, jid in batch:
+            core.dispatch_audio_job(audio, jid)
+        core.audit('stt_reanalysis', profile_id=profile_id, model=model, count=len(batch))
+        return dict(jobs=[dict(job_id=jid, filename=a.get('orig_filename') or a['path'])
+                          for a, jid in batch], paused=manager.status()['paused'])
 
     @core.app.get('/api/stt/control')
     def status():
@@ -361,7 +423,12 @@ def install(core):
         if unfinished:
             manager.pause()
             for audio in unfinished:
-                if (core.UPLOAD_DIR/audio['path']).is_file(): core.submit_audio_job(audio)
+                if (core.UPLOAD_DIR/audio['path']).is_file():
+                    redo = audio.get('stt_redo_model')
+                    if redo in (*MODELS, 'default'):
+                        core.submit_audio_job(audio, redo)
+                    else:
+                        core.submit_audio_job(audio)
             core.audit('stt_recovered',count=len(unfinished))
 
     @core.app.on_event('shutdown')
