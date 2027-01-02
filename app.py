@@ -67,6 +67,7 @@ WHISPER_COMPUTE = os.environ.get("WHISPER_COMPUTE", "int8")  # cpu면 int8 권�
 _whisper_model: Optional[WhisperModel] = None
 
 DATA_LOCK = threading.Lock()
+BREATHS = None
 
 def save_data_atomic(data: Dict[str, Any]):
     tmp = DATA_PATH.with_name(DATA_PATH.name + "." + uuid.uuid4().hex + ".tmp")
@@ -636,7 +637,7 @@ def score_contains(needle: str, hay: str) -> int:
 # =========================
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
-    static_files = tuple(BASE_DIR / "static" / name for name in ("style.css", "app.js", "audio_plot.js", "editor_transport.js", "desktop_ui.js", "stt_control.js", "stt_settings.css"))
+    static_files = tuple(BASE_DIR / "static" / name for name in ("style.css", "app.js", "audio_plot.js", "editor_transport.js", "desktop_ui.js", "stt_control.js", "stt_settings.css", "breaths.js"))
     asset_version = max((path.stat().st_mtime_ns for path in static_files), default=0)
     response = templates.TemplateResponse(
         request=request,
@@ -715,6 +716,9 @@ def _delete_profile_locked(profile_id: str):
     data["audios"] = [a for a in data["audios"] if a.get("id") not in audio_ids]
 
     save_data(data)
+    if BREATHS:
+        with BREATHS.db() as db:
+            db.executemany('DELETE FROM items WHERE id=?', [(aid,) for aid in audio_ids])
 
     try:
         for c in clips_to_delete:
@@ -1749,6 +1753,8 @@ def api_upload(profile_id: str = Form(...), audio: UploadFile = File(...), batch
                 data['audios'].append(record)
                 save_data(data)
             audit('upload_registered', **context, audio_id=record['id'], saved_path=str(saved_path))
+            if BREATHS:
+                BREATHS.uploaded(audio_id)
             jid = submit_audio_job(record)
             return {'ok':True, 'job_id':jid, 'audio':record, 'duplicate':False}
     except Exception as exc:
@@ -1778,6 +1784,8 @@ def api_export_profile(profile_id: str):
     if missing:
         return JSONResponse({"error": f"원본 파일이 없어 내보낼 수 없어요: {missing}"}, status_code=400)
 
+    if BREATHS:
+        BREATHS.pack(audios)
     export_data = {
         "profiles": [prof],
         "audios": audios,
@@ -1950,11 +1958,14 @@ async def api_import(file: UploadFile = File(...)):
         except OSError:
             pitch_warnings += 1
 
-    data = load_data()
-    data["profiles"].append(new_profile)
-    data["audios"].extend(new_audios)
-    data["clips"].extend(new_clips)
-    save_data(data)
+    if BREATHS:
+        BREATHS.unpack(new_audios)
+    with DATA_LOCK:
+        data = load_data()
+        data["profiles"].append(new_profile)
+        data["audios"].extend(new_audios)
+        data["clips"].extend(new_clips)
+        save_data(data)
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
     return {"ok": True, "imported_profile": new_profile, "clips": len(new_clips), "audios": len(new_audios), "pitch_results": imported_pitch, "pitch_warnings": pitch_warnings}

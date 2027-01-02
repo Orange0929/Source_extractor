@@ -276,5 +276,7 @@ if os.environ.get('SOURCE_EXTRACTOR_STT_CHILD') != '1':
         pass
     from stt_manager import install
     install(core)
+    import breaths
+    breaths.install(core)
 
 app = core.app

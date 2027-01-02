@@ -547,6 +547,7 @@ function renderResults(items, append = false) {
 }
 
 async function doSearch(append = false) {
+  if (window.breathView?.active()) return window.breathView.refresh();
   const request = ++searchRequest;
   const offset = append ? lastResults.length : 0;
   const url = buildSearchUrl("/api/search", { limit: PAGE_SIZE, offset });
@@ -788,7 +789,7 @@ async function loadWaveform(audioId, preferredStart = null, preferredEnd = null,
   const visibleLength = editorViewEnd - editorViewStart;
   waveformStatus.textContent = preferredStart == null
     ? `원본 전체 ${formatTime(editorDuration)} 표시 중`
-    : `파형 ${visibleLength.toFixed(3)}초만 표시 중 · Whisper ${selectedLength.toFixed(3)}초 + 앞뒤 최대 ${Number(waveContextSeconds.value || 0)}초`;
+    : `파형 ${visibleLength.toFixed(3)}초만 표시 중 · 선택 ${selectedLength.toFixed(3)}초 + 앞뒤 최대 ${Number(waveContextSeconds.value || 0)}초`;
   manualTranscript.value = transcript || "";
   audioPlot.horizontal(0, 1);
 

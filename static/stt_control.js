@@ -108,7 +108,7 @@
   async function refresh(){render(await request('/api/stt/control'));}
   dialog.querySelectorAll('select,input').forEach(el=>el.addEventListener('input',()=>{editing=true;threadHelp();}));
   find('sttSave').onclick=async()=>{
-    try {render(await request('/api/stt/settings',{model:find('sttModel').value,device:find('sttDevice').value.startsWith('cuda:')?'cuda':find('sttDevice').value,gpu_index:find('sttDevice').value.startsWith('cuda:')?Number(find('sttDevice').value.split(':')[1]):(latest?.settings.gpu_index||0),performance:find('sttPerformance').value,threads:find('sttThreadMode').value==='auto'?0:Number(find('sttThreads').value)}));editing=false;
+    try {await globalThis.breathView?.save();render(await request('/api/stt/settings',{model:find('sttModel').value,device:find('sttDevice').value.startsWith('cuda:')?'cuda':find('sttDevice').value,gpu_index:find('sttDevice').value.startsWith('cuda:')?Number(find('sttDevice').value.split(':')[1]):(latest?.settings.gpu_index||0),performance:find('sttPerformance').value,threads:find('sttThreadMode').value==='auto'?0:Number(find('sttThreads').value)}));editing=false;
       find('sttSettingsNotice').textContent='설정 저장됨. 현재 파일이 끝난 뒤 다음 분석부터 적용합니다.';await refresh();
     }catch(e){find('sttSettingsNotice').textContent=e.message;}
   };
