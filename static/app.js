@@ -1179,6 +1179,39 @@ elProfileName.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); btnAddProfile.click(); }
 });
 
+function followAnalysisJobs(result) {
+  cancelAllRequested = false;
+  for (const job of result.jobs) {
+    knownJobIds.add(job.job_id);
+    const card = createJobCard(job.job_id, job.filename);
+    startJobPolling(job.job_id, card, job.filename);
+  }
+}
+
+document.getElementById('btnRedoWhisper').addEventListener('click', async ev => {
+  const pid = currentProfileId();
+  if (!pid) return alert('프로필을 선택하세요.');
+  if (elAudioFile.disabled) return alert('업로드가 끝난 뒤 다시 시도해 주세요.');
+  const button = ev.currentTarget;
+  const url = '/api/profiles/' + encodeURIComponent(pid) + '/reanalyze';
+  button.disabled = true;
+  try {
+    const plan = await apiPostJson(url, {});
+    if (pid !== currentProfileId()) return;
+    const summary = plan.name + ' · Whisper ' + plan.model + ' · 원본 ' + plan.count + '개\n' +
+      '제외: 직접 수정한 원본 ' + plan.edited + '개 · 분석 중 ' + plan.active + '개 · 원본 누락 ' + plan.missing + '개';
+    if (!plan.count) return alert(summary);
+    if (!confirm(summary + '\n\n새 결과가 있는 파일부터 기존 자동 대사를 교체합니다. 수동 클립과 숨소리는 유지됩니다.\n재분석할까요?')) return;
+    const result = await apiPostJson(url, {confirm:plan});
+    selectedClipIds.clear();
+    updateBulkDeleteButton();
+    followAnalysisJobs(result);
+    document.getElementById('advancedSearchOptions').open = false;
+    if (result.paused) alert('대기열에 추가했습니다. 일시정지 상태이므로 재개를 눌러 주세요.');
+  } catch (e) { alert(e.message); }
+  finally { button.disabled = false; }
+});
+
 document.getElementById('btnRetryIncomplete').addEventListener('click', async ev => {
   const pid = currentProfileId();
   if (!pid) return alert('프로필을 선택하세요.');
@@ -1187,12 +1220,7 @@ document.getElementById('btnRetryIncomplete').addEventListener('click', async ev
     button.disabled = true;
     try {
       const result = await apiPostJson(`/api/profiles/${pid}/retry-incomplete`, {});
-      cancelAllRequested = false;
-      for (const job of result.jobs) {
-        knownJobIds.add(job.job_id);
-        const card = createJobCard(job.job_id, job.filename);
-        startJobPolling(job.job_id, card, job.filename);
-      }
+      followAnalysisJobs(result);
       alert(`재분석 ${result.jobs.length}개 시작 · 원본 누락 ${result.missing.length}개` +
         (result.missing.length ? '\n' + result.missing.join('\n') : ''));
     } catch (e) { alert(e.message); }
