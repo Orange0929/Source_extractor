@@ -46,3 +46,28 @@ class BreathTests(profiles.unittest.TestCase):
 
     def test_merge_short_gap_and_ignore_click(self):
         self.assertEqual(list(intervals([255]*2+[0]*8+[100]*10+[0]*3+[90]*12,42)),[(10,35)])
+
+    def test_redo_keeps_stars_on_cancel(self):
+        BREATHS.unpack([dict(id='a', breath_v1=['ff'*30, [15]])])
+        BREATHS.control('p','redo')
+        self.assertEqual(BREATHS.status('p')['pending'],2)
+        BREATHS.control('p','stop')
+        d = BREATHS.status('p')
+        self.assertEqual((d['done'], d['pending']), (1,0))
+        self.assertTrue(d['results'][0]['favorite'])
+
+    def test_boost_only_for_preview(self):
+        import io, wave, numpy as np
+        with wave.open(str(app.UPLOAD_DIR/'one.WAV'), 'wb') as f:
+            f.setparams((1,2,16000,0,'NONE','not compressed'))
+            f.writeframes((np.sin(np.arange(16000)*.1)*200).astype('<i2').tobytes())
+        def peak(download, boost):
+            res = self.client.get('/api/audio_range/a',params=dict(start_s=0,end_s=.12,
+                download=download,breath_preview=boost))
+            res.raise_for_status()
+            with wave.open(io.BytesIO(res.content)) as w:
+                return np.max(np.abs(np.frombuffer(w.readframes(w.getnframes()),dtype='<i2')))
+        normal = peak(False,False)
+        self.assertGreater(peak(False,True),normal*10)
+        self.assertEqual(peak(True,True),normal)
+        self.assertEqual(peak(False,False),normal)

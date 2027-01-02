@@ -115,6 +115,7 @@
         <div id="breathError" class="hint" style="color:#ffb19d;overflow-wrap:anywhere"></div>
         <div class="row" style="margin:12px 0;flex-wrap:wrap">
           <button id="breathStart">미분석 숨소리 분석</button>
+          <button id="breathRedo" class="ghost">숨소리 전체 재분석</button>
           <button id="breathStop" class="ghost">현재 파일 후 중단</button>
           <button id="breathRefresh" class="ghost">결과 새로고침</button>
         </div>
@@ -123,6 +124,7 @@
           <select id="breathOrder" aria-label="정렬"><option value="score">감지 점수순</option><option value="short">짧은 순</option><option value="long">긴 순</option></select>
           <label><input type="checkbox" id="breathStars"> ★ 즐겨찾기만</label>
         </div>
+        <label class="hint"><input type="checkbox" id="breathBoost" checked> 작은 숨소리 크게 듣기 (미리듣기만)</label>
         <p class="hint" id="breathCount"></p>
         <div id="breathList" class="results"></div>
         <button id="breathMore" class="ghost load-more" hidden>더 보기</button>
